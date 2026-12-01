@@ -1,15 +1,32 @@
+name: build
+
 on:
+  pull_request:
   push:
+    branches:
+      - main
+    tags:
+      - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build-builder:
+  build:
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        release: ["2023.1", "2024.1", "2025.1", "2026.1"]
-        arch: [amd64, arm64]
+        # one entry per ipa_<release>.env
+        release:
+          - "2023.1"
+          - "2024.1"
+          - "2025.1"
+          - "2026.1"
+        arch:
+          - amd64
+          - arm64
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -17,22 +34,43 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - name: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: build ipa agent
         env:
           DIB_QUIET: 0 # stream DIB output to the runner log as well as the logfile
         run: |
           ./run_build.sh ${{ matrix.arch }} ${{ matrix.release }}
       - name: upload built images
-        id: artifact-upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: ipa-debian12-${{ matrix.release }}-chi-${{ matrix.arch }}
+          # run_build.sh decides which files go into dist/
+          name: ${{ matrix.release }}-${{ matrix.arch }}
+          path: dist/
           compression-level: 0 # initramfs is already compressed
           if-no-files-found: error
-          path: |
-            output/ipa-debian12-${{ matrix.release }}-chi-${{ matrix.arch }}.d/dib-manifests/
-            output/ipa-debian12-${{ matrix.release }}-chi-${{ matrix.arch }}.initramfs
-            output/ipa-debian12-${{ matrix.release }}-chi-${{ matrix.arch }}.kernel
-      - name: Output artifact info
-        run:  echo 'Artifact info is ${{ steps.artifact-upload.outputs }}'
+          retention-days: 14
+
+  publish-release:
+    # only tag pushes publish; the trigger above limits those to v* tags
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: download built images
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes \
+            *
