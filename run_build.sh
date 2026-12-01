@@ -23,9 +23,9 @@ run_the_build () {
     if [ ! -f "ipa_${release}.env" ]; then
         echo "unknown release ${release}" && exit 1
     fi
-    
 
-        local d_output_dir="/output"
+
+    local d_output_dir="/output"
     local image_name="ipa-debian12-${release}-chi-${build_arch}"
 
     docker run \
@@ -43,7 +43,6 @@ run_the_build () {
         ipa_builder:latest \
             -x \
             --no-tmpfs \
-            --checksum \
             --logfile "${d_output_dir}/${image_name}.log" \
             -o "${d_output_dir}/${image_name}" \
             -a "${build_arch}" \
@@ -51,6 +50,11 @@ run_the_build () {
             debian-minimal
 
     set +x
+    # Put files into dist/ for release scripts
+    mkdir -p dist
+    cp "output/${image_name}.kernel" "output/${image_name}.initramfs" dist/
+    tar -czf "dist/${image_name}.manifests.tar.gz" \
+        -C "output/${image_name}.d" dib-manifests
 }
 
 run_the_build "$@"
